@@ -22,7 +22,7 @@ import type { LevelResponse, Point } from "@shared/schema";
 import { useI18n, upper } from "@/lib/i18n";
 import { useSettingsStore } from "@/lib/settings";
 import { formatResultTime } from "@/lib/scoring";
-import { absoluteHashUrl, copyText, labRoute } from "@/lib/shareLinks";
+import { absoluteHashUrl, labRoute, shareText } from "@/lib/shareLinks";
 import { playClickSound } from "@/lib/sounds";
 
 const pointKey = (point: Point) => `${point.x},${point.y}`;
@@ -115,8 +115,9 @@ export default function Lab() {
 
   const share = async () => {
     if (!shareCode) return;
-    const ok = await copyText(absoluteHashUrl(labRoute(shareCode)));
-    setCopyState(ok ? "done" : "failed");
+    const outcome = await shareText(absoluteHashUrl(labRoute(shareCode)));
+    if (outcome === "cancelled") return;
+    setCopyState(outcome === "failed" ? "failed" : "done");
     window.setTimeout(() => setCopyState("idle"), 2400);
   };
 

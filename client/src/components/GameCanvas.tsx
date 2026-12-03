@@ -32,8 +32,10 @@ export interface GameCanvasProps {
   onComplete: (moves: number, path: Point[]) => void;
   showHint: boolean;
   hintPath?: Point[];
+  /** A saved campaign line to open the board with; must start on the start node. */
+  initialPath?: Point[];
   onBacktrack: () => boolean;
-  onPathChange?: (visitedNodes: number, pathLength: number) => void;
+  onPathChange?: (visitedNodes: number, pathLength: number, path?: Point[]) => void;
   reducedMotion?: boolean;
   paused?: boolean;
   mechanics?: LevelMechanics;
@@ -196,6 +198,7 @@ export const GameCanvas = forwardRef<GameCanvasHandle, GameCanvasProps>(function
     onComplete,
     showHint,
     hintPath,
+    initialPath,
     onBacktrack,
     onPathChange,
     reducedMotion = false,
@@ -293,6 +296,12 @@ export const GameCanvas = forwardRef<GameCanvasHandle, GameCanvasProps>(function
     (points: Point[]) => points.filter(point => nodeKeys.has(pointKey(point))).length,
     [nodeKeys],
   );
+  // resetPath must not change when a background refetch hands us a new level
+  // object, so the helpers it calls are read through refs instead of deps.
+  const rulesRef = useRef(rules);
+  rulesRef.current = rules;
+  const countVisitedNodesRef = useRef(countVisitedNodes);
+  countVisitedNodesRef.current = countVisitedNodes;
 
   // Depend on the coordinates rather than the object: a background refetch
   // returns a new level object with the same board, and that must not wipe the
@@ -300,14 +309,17 @@ export const GameCanvas = forwardRef<GameCanvasHandle, GameCanvasProps>(function
   const startX = level.start.x;
   const startY = level.start.y;
   const resetPath = useCallback(() => {
-    const initial = [{ x: startX, y: startY }];
+    const initial = initialPath && initialPath.length > 1
+      && initialPath[0]?.x === startX && initialPath[0]?.y === startY
+      ? initialPath.map(point => ({ ...point }))
+      : [{ x: startX, y: startY }];
     pathRef.current = initial;
     setPath(initial);
     setIsDragging(false);
     wonRef.current = false;
     lastPointerRef.current = null;
     particlesRef.current = [];
-    previousPathLengthRef.current = 1;
+    previousPathLengthRef.current = initial.length;
     celebrateAtRef.current = null;
     chaseStartRef.current = null;
     chaseEndRef.current = null;
@@ -318,9 +330,9 @@ export const GameCanvas = forwardRef<GameCanvasHandle, GameCanvasProps>(function
     comboRef.current = 0;
     lastStepAtRef.current = -Infinity;
     perfectRef.current = true;
-    callbacksRef.current.onPathChange?.(1, 1);
-    callbacksRef.current.onStuckChange?.(false);
-  }, [startX, startY]);
+    callbacksRef.current.onPathChange?.(countVisitedNodes(initial), initial.length, initial);
+    callbacksRef.current.onStuckChange?.(initial.length > 1 ? rules.isStuck(initial) : false);
+  }, [countVisitedNodes, initialPath, rules, startX, startY]);
 
   useEffect(() => {
     resetPath();
@@ -1364,7 +1376,7 @@ export const GameCanvas = forwardRef<GameCanvasHandle, GameCanvasProps>(function
   }, [level.gridSize]);
 
   const notifyPathChange = (nextPath: Point[]) => {
-    callbacksRef.current.onPathChange?.(countVisitedNodes(nextPath), nextPath.length);
+    callbacksRef.current.onPathChange?.(countVisitedNodes(nextPath), nextPath.length, nextPath);
     callbacksRef.current.onStuckChange?.(rules.isStuck(nextPath));
   };
 
@@ -1550,8 +1562,13 @@ export const GameCanvas = forwardRef<GameCanvasHandle, GameCanvasProps>(function
     lastPointerRef.current = null;
   }, []);
 
-  const handleKeyDown = useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (paused) return;
+  const handleBoardKey = useCallback((event: KeyboardEvent | React.KeyboardEvent<HTMLDivElement>) => {
+    if (paused || event.defaultPrevented) return;
+
+    const target = event.target as HTMLElement | null;
+    if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.closest("[role='dialog']"))) {
+      return;
+    }
 
     if (event.key === "Backspace" || event.key === "Delete"
       || ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z")) {
@@ -1574,6 +1591,15 @@ export const GameCanvas = forwardRef<GameCanvasHandle, GameCanvasProps>(function
     if (!head) return;
     tryMove({ x: head.x + direction.x, y: head.y + direction.y });
   }, [paused, tryMove, undoPath]);
+
+  const handleKeyDown = useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
+    handleBoardKey(event);
+  }, [handleBoardKey]);
+
+  useEffect(() => {
+    window.addEventListener("keydown", handleBoardKey);
+    return () => window.removeEventListener("keydown", handleBoardKey);
+  }, [handleBoardKey]);
 
   // Gamepad: D-pad or left stick steers the head, B undoes. Repeats while held.
   useEffect(() => {

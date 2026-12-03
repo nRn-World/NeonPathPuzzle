@@ -40,3 +40,22 @@ export async function copyText(text: string): Promise<boolean> {
     return false;
   }
 }
+
+export type ShareOutcome = "shared" | "copied" | "cancelled" | "failed";
+
+/**
+ * Native share sheet where the browser has one, otherwise the copy-link path.
+ * Closing the sheet is a decision, not a failure, so it reports "cancelled".
+ */
+export async function shareText(text: string, title = "Neon Path Puzzle"): Promise<ShareOutcome> {
+  if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+    try {
+      await navigator.share({ title, url: text });
+      return "shared";
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return "cancelled";
+      // Anything else (no permission, blocked gesture): fall back to copying.
+    }
+  }
+  return (await copyText(text)) ? "copied" : "failed";
+}

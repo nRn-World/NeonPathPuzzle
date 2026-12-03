@@ -21,5 +21,33 @@
       "type": "image/png",
       "purpose": "maskable"
     }
+  ],
+  "shortcuts": [
+    {
+      "name": "Dagens bana",
+      "short_name": "Dagens",
+      "description": "Spela dagens gemensamma bana.",
+      "url": "./#/daily",
+      "icons": [
+        {
+          "src": "icon-512.png",
+          "sizes": "512x512",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Fortsätt spela",
+      "short_name": "Fortsätt",
+      "description": "Hoppa direkt in i kampanjens start.",
+      "url": "./#/play/1",
+      "icons": [
+        {
+          "src": "icon-512.png",
+          "sizes": "512x512",
+          "type": "image/png"
+        }
+      ]
+    }
   ]
 }

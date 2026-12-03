@@ -215,7 +215,12 @@ export default function Duel() {
   if (!enabled) {
     return (
       <Shell onBack={() => setLocation("/")} title={t("duelTitle")}>
-        <p className="font-exo text-sm text-muted-foreground">{t("rankingOff")}</p>
+        <div className="space-y-4">
+          <p className="font-exo text-sm text-muted-foreground">{t("duelOffline")}</p>
+          <Button variant="outline" onClick={() => setLocation("/")} className="rounded-none border-white/15">
+            {t("backToMenu")}
+          </Button>
+        </div>
       </Shell>
     );
   }

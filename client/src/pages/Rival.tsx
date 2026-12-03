@@ -11,7 +11,7 @@ import type { LevelResponse } from "@shared/schema";
 import { useI18n, upper } from "@/lib/i18n";
 import { useSettingsStore } from "@/lib/settings";
 import { formatResultTime } from "@/lib/scoring";
-import { absoluteHashUrl, copyText, rivalRoute } from "@/lib/shareLinks";
+import { absoluteHashUrl, rivalRoute, shareText } from "@/lib/shareLinks";
 import { playClickSound } from "@/lib/sounds";
 
 /** Signed seconds, one decimal. Negative means we are ahead of the ghost. */
@@ -96,8 +96,9 @@ export default function Rival() {
 
   const share = async () => {
     if (!shareUrl) return;
-    const ok = await copyText(shareUrl);
-    setCopyState(ok ? "done" : "failed");
+    const outcome = await shareText(shareUrl);
+    if (outcome === "cancelled") return;
+    setCopyState(outcome === "failed" ? "failed" : "done");
     window.setTimeout(() => setCopyState("idle"), 2400);
   };
 

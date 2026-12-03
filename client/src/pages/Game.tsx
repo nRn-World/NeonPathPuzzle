@@ -13,7 +13,7 @@ import { generateLevel } from "@shared/level-generator";
 import { EMPTY_MECHANICS, getLevelMechanics, isValidPlayerPath, mirrorLevel } from "@shared/mechanics";
 import type { Point } from "@shared/schema";
 import confetti from "canvas-confetti";
-import { Loader2, Maximize2, Minimize2, Pause, Play } from "lucide-react";
+import { Lightbulb, Loader2, Maximize2, Minimize2, Pause, Play, RotateCcw, Undo2, X } from "lucide-react";
 import { Capacitor } from "@capacitor/core";
 import { App as CapacitorApp } from "@capacitor/app";
 import { useLevel, useUpdateProgress, useUserId } from "@/hooks/use-game";
@@ -41,6 +41,13 @@ import { buildChallengeLevel, challengeScore, type ChallengeSpec } from "@shared
 import { getWeeklyChallenge, getWeeklyResult, saveWeeklyResult, weeklyModifierKeys } from "@/lib/weekly";
 import { useI18n, upper, type TranslationKey } from "@/lib/i18n";
 import { createRunClock, elapsedAt, pauseClock, resumeClock, setFrozen, startRun } from "@/lib/runClock";
+import {
+  clearResumeState,
+  isResumablePath,
+  loadResumeState,
+  RESUME_SAVE_INTERVAL_MS,
+  saveResumeState,
+} from "@/lib/resumeState";
 import { shareSolveClip, type ClipOutcome } from "@/lib/solveClip";
 import { scheduleProgressPush } from "@/lib/cloudSync";
 import { playCrashSound, playDeadEndSound } from "@/lib/sounds";
@@ -179,6 +186,11 @@ export default function Game({ mode = "level" }: GameProps) {
   const wonRef = useRef(false);
   const clockRef = useRef(createRunClock());
   const backtracksRef = useRef(0);
+  /** Latest canvas line, kept so a throttled/unmount save never asks an unmounted canvas. */
+  const latestPathRef = useRef<Point[]>([]);
+  const resumeSaveRef = useRef<() => void>(() => {});
+  /** Guards against a refetch re-running the restore for the level already open. */
+  const resumeRestoredRef = useRef<string | null>(null);
 
   const [tutorialDismissed, setTutorialDismissed] = useState(false);
   const [showHint, setShowHint] = useState(false);
@@ -214,6 +226,12 @@ export default function Game({ mode = "level" }: GameProps) {
   const [canUndo, setCanUndo] = useState(false);
   const [timerRunning, setTimerRunning] = useState(false);
   const [dailyStreak, setDailyStreak] = useState(0);
+  /** The saved campaign line for this level, used to seed the canvas once. */
+  const [resumeSeed, setResumeSeed] = useState<{ levelId: number; path: Point[] } | null>(null);
+  /** A gentle, dismissible nudge when the line has not grown for a while. */
+  const [idleNudge, setIdleNudge] = useState(false);
+  const lastProgressAtRef = useRef<number>(Date.now());
+  const idleNudgedRef = useRef(false);
 
   /** A no-server ghost race: the exact board, line and time live in the link. */
   const rivalShareUrl = useMemo(() => {
@@ -287,6 +305,10 @@ export default function Game({ mode = "level" }: GameProps) {
   const resetTransientState = useCallback(() => {
     wonRef.current = false;
     clockRef.current = createRunClock();
+    latestPathRef.current = [];
+    lastProgressAtRef.current = Date.now();
+    idleNudgedRef.current = false;
+    setIdleNudge(false);
     // Close the result card synchronously when the level changes. Leaving it
     // to the hasWon effect makes it linger over the next board for a frame.
     setShowWinModal(false);
@@ -427,6 +449,54 @@ export default function Game({ mode = "level" }: GameProps) {
     );
   }, [generated, isDaily, isWeekly, level, levelId, userId]);
 
+  // A campaign line is saved while it is drawn. Reopening the same level seeds
+  // the line and the clock from the save, but only when it is still a legal
+  // partial run; a corrupt, foreign or impossible snapshot starts clean.
+  useEffect(() => {
+    if (mode !== "level" || !level || !generated) return;
+    const key = `${mode}:${levelId}`;
+    if (resumeRestoredRef.current === key) return;
+    resumeRestoredRef.current = key;
+
+    const snapshot = loadResumeState(levelId);
+    if (!snapshot || !isResumablePath(snapshot.path, level, mechanics)) {
+      clearResumeState();
+      setResumeSeed(null);
+      return;
+    }
+
+    // The first move already happened before the reload, so the clock continues
+    // from the saved reading instead of waiting for another step.
+    attemptStartedRef.current = true;
+    clockRef.current = { ...createRunClock(), startedAt: Date.now() - snapshot.elapsedMs };
+    setElapsedMs(snapshot.elapsedMs);
+    setTimerRunning(true);
+    setResumeSeed({ levelId, path: snapshot.path });
+  }, [generated, level, levelId, mechanics, mode]);
+
+  const persistResume = useCallback(() => {
+    if (mode !== "level" || wonRef.current || !level) return;
+    const path = latestPathRef.current;
+    if (path.length < 2 || !isResumablePath(path, level, mechanics)) return;
+    saveResumeState(levelId, path, getElapsed());
+  }, [getElapsed, level, levelId, mechanics, mode]);
+  resumeSaveRef.current = persistResume;
+
+  // Writes are throttled to one every two seconds; page hide and unmount flush
+  // the latest line immediately so closing the tab never loses the last steps.
+  useEffect(() => {
+    if (mode !== "level") return;
+    const flush = () => resumeSaveRef.current();
+    const interval = window.setInterval(flush, RESUME_SAVE_INTERVAL_MS);
+    window.addEventListener("pagehide", flush);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("pagehide", flush);
+    };
+  }, [mode]);
+
+  useEffect(() => () => resumeSaveRef.current(), []);
+
   useEffect(() => {
     if (!timerRunning || hasWon || !isScored) return;
     const tick = () => setElapsedMs(getElapsed());
@@ -514,7 +584,25 @@ export default function Game({ mode = "level" }: GameProps) {
     };
   }, [pauseGame]);
 
-  const handlePathChange = useCallback((visitedNodes: number, pathLength = 1) => {
+  // Ninety seconds without a new node is long enough to offer help. The nudge
+  // only appears once per stall, never spends a token and never fires for a
+  // finished board or while the game is paused.
+  useEffect(() => {
+    if (mode !== "level" || hasWon || pauseReason !== null) return;
+    const interval = window.setInterval(() => {
+      if (idleNudgedRef.current) return;
+      if (Date.now() - lastProgressAtRef.current < 90_000) return;
+      idleNudgedRef.current = true;
+      setIdleNudge(true);
+    }, 5_000);
+    return () => window.clearInterval(interval);
+  }, [hasWon, mode, pauseReason]);
+
+  const handlePathChange = useCallback((visitedNodes: number, pathLength = 1, path?: Point[]) => {
+    if (path) latestPathRef.current = path;
+    lastProgressAtRef.current = Date.now();
+    idleNudgedRef.current = false;
+    setIdleNudge(false);
     setConnectedCount(visitedNodes);
     setCanUndo(pathLength > 1);
     if (pathLength > 1 && clockRef.current.startedAt === null) {
@@ -614,6 +702,7 @@ export default function Game({ mode = "level" }: GameProps) {
   const handleWin = useCallback((moves: number, completedPath: Point[]) => {
     if (wonRef.current || hasWon || !level || !userId) return;
     wonRef.current = true;
+    clearResumeState();
     setHasWon(true);
     track("win", { levelId, mode });
     setShowHint(false);
@@ -848,18 +937,25 @@ export default function Game({ mode = "level" }: GameProps) {
     if (stuck && !hasWon) playDeadEndSound();
   }, [hasWon, stuck]);
 
+  /** A restart or retry throws the half-drawn line away for good. */
+  const restartLevel = useCallback(() => {
+    clearResumeState();
+    setResumeSeed(null);
+    resetTransientState();
+  }, [resetTransientState]);
+
   const handleRestart = useCallback(() => {
     if (frontierRef.current && attemptStartedRef.current && attemptsUsed >= MAX_ATTEMPTS) {
       setConfirmCrash(true);
       return;
     }
-    resetTransientState();
-  }, [attemptsUsed, resetTransientState]);
+    restartLevel();
+  }, [attemptsUsed, restartLevel]);
 
   const handleCrashRestart = () => {
     const restartAt = crash?.restartLevel ?? 1;
     setCrash(null);
-    if (levelId === restartAt) resetTransientState();
+    if (levelId === restartAt) restartLevel();
     else setLocation(`/play/${restartAt}`);
   };
 
@@ -1033,6 +1129,29 @@ export default function Game({ mode = "level" }: GameProps) {
         />
       </div>
 
+      {idleNudge && !hasWon && !showHint && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-300/30 bg-amber-300/10 px-3 py-2 text-xs text-foreground">
+          <span className="font-exo">{t("hintTier1")}</span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => { setIdleNudge(false); handleHint(); }}
+              className="font-orbitron uppercase tracking-wider text-amber-300 hover:underline"
+            >
+              {t("hintReveal")}
+            </button>
+            <button
+              type="button"
+              onClick={() => setIdleNudge(false)}
+              aria-label={t("close")}
+              className="text-muted-foreground hover:text-foreground"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {tutorialTip && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-primary/20 bg-primary/5 px-3 py-2 text-xs text-foreground">
           <span>{t(tutorialText)}</span>
@@ -1075,13 +1194,14 @@ export default function Game({ mode = "level" }: GameProps) {
             {bigBoard ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
           </Button>
         )}
-        <div className="relative z-10 flex h-full w-full items-center justify-center">
+        <div className="relative z-10 flex h-full w-full items-center justify-center pb-20 sm:pb-0">
           <div className="h-full max-h-[calc(100dvh-120px)] w-full max-w-4xl">
             <GameCanvas
               key={canvasKey}
               ref={canvasRef}
               level={level}
               mechanics={mechanics}
+              initialPath={resumeSeed?.levelId === levelId ? resumeSeed.path : undefined}
               ghostPath={!isDaily && !isWeekly && !mechanics.blackout ? ghostPath : null}
               showGhost={showGhost}
               disableUndo={noUndo || backtracks >= MAX_BACKTRACKS}
@@ -1137,7 +1257,7 @@ export default function Game({ mode = "level" }: GameProps) {
           undoLeft={noUndo ? 0 : Math.max(0, MAX_BACKTRACKS - backtracks)}
           attemptsLeft={limited ? MAX_ATTEMPTS - attemptNumber : null}
           onUndo={() => canvasRef.current?.undo()}
-          onRestart={() => (limited && attemptNumber >= MAX_ATTEMPTS ? crashNow() : resetTransientState())}
+          onRestart={() => (limited && attemptNumber >= MAX_ATTEMPTS ? crashNow() : restartLevel())}
         />
         <BossIntro
           levelId={bossIntro}
@@ -1166,6 +1286,40 @@ export default function Game({ mode = "level" }: GameProps) {
           onCancel={() => setConfirmCrash(false)}
           onConfirm={crashNow}
         />
+
+        {/* Phone thumb zone: the same three actions as the header, within reach. */}
+        <div
+          className="pointer-events-none fixed inset-x-0 bottom-0 z-20 sm:hidden"
+          style={{ paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 8px)" }}
+        >
+          <div className="pointer-events-auto mx-3 flex items-stretch gap-2 rounded-xl border border-white/10 bg-background/90 p-2 backdrop-blur">
+            <Button
+              variant="outline"
+              onClick={() => canvasRef.current?.undo()}
+              disabled={!canUndo || hasWon || noUndo || backtracks >= MAX_BACKTRACKS}
+              aria-label={t("undo")}
+              className="h-11 flex-1 border-white/15"
+            >
+              <Undo2 className="h-5 w-5" />
+            </Button>
+            <Button
+              onClick={handleHint}
+              disabled={!canOfferHint || hasWon}
+              aria-label={t("hintReveal")}
+              className="h-11 flex-1 bg-primary font-bold text-background hover:bg-primary/90"
+            >
+              <Lightbulb className="h-5 w-5" />
+            </Button>
+            <Button
+              variant="outline"
+              onClick={handleRestart}
+              aria-label={t("restartLevel")}
+              className="h-11 flex-1 border-white/15"
+            >
+              <RotateCcw className="h-5 w-5" />
+            </Button>
+          </div>
+        </div>
       </main>
 
       {crashModal}
@@ -1195,7 +1349,7 @@ export default function Game({ mode = "level" }: GameProps) {
         parTimeMs={parTimeMs}
         challengePoints={challengeParMs ? challengeScore(finalTimeMs || elapsedMs, challengeParMs) : undefined}
         onNext={handleNext}
-        onReplay={resetTransientState}
+        onReplay={restartLevel}
         onSaveClip={handleSaveClip}
         shareUrl={rivalShareUrl}
       />

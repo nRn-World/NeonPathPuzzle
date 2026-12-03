@@ -255,6 +255,16 @@ export function getLevelMechanics(level: LevelData, solution: Point[]): LevelMec
   };
 }
 
+export interface PlayerPathOptions {
+  /**
+   * A live run may be saved half-drawn. With this on, the walk still checks
+   * every recorded step but skips the "visited every node" requirement, so a
+   * resume snapshot can only restore a line the player could really have drawn.
+   * Ghost paths and leaderboard replays keep requiring a finished run.
+   */
+  allowPartial?: boolean;
+}
+
 /**
  * Validate a path that was actually played, rather than the canonical solution.
  * Played paths can contain portal pads: stepping onto one appends both the pad
@@ -265,6 +275,7 @@ export function isValidPlayerPath(
   path: Point[],
   level: LevelData,
   mechanics: LevelMechanics,
+  options: PlayerPathOptions = {},
 ): boolean {
   if (!Array.isArray(path) || path.length === 0) return false;
   if (path[0]?.x !== level.start.x || path[0]?.y !== level.start.y) return false;
@@ -311,7 +322,7 @@ export function isValidPlayerPath(
     head = point;
   }
 
-  return visitedNodes.size === nodes.size;
+  return options.allowPartial === true || visitedNodes.size === nodes.size;
 }
 
 /** Mirror a level horizontally for the weekly "mirror" modifier. */

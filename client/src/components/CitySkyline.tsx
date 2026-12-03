@@ -1,6 +1,8 @@
 import { memo, useId } from "react";
 import { chapters, type Chapter } from "@/lib/chapters";
 import { useSettingsStore } from "@/lib/settings";
+import { usePageVisibility } from "@/hooks/use-page-visibility";
+import { useBatterySaver } from "@/hooks/use-battery-saver";
 
 /*
  * The city grows with the player: one district per chapter, one window group per
@@ -157,11 +159,15 @@ interface CitySkylineProps {
 
 function CitySkylineImpl({ completedLevels, className = "", focusChapterId, highlightLevel }: CitySkylineProps) {
   const reducedMotion = useSettingsStore(state => state.reducedMotion);
+  const visible = usePageVisibility();
+  const batterySaver = useBatterySaver();
+  // The looping SMIL bits are decoration: skip them in a hidden tab or on a low battery.
+  const decorate = !reducedMotion && visible && !batterySaver;
   const uid = useId().replace(/:/g, "");
   const done = new Set(completedLevels);
   const focus = focusChapterId === undefined ? undefined : CITY.find(district => district.chapter.id === focusChapterId);
   const highlight = highlightLevel === undefined ? [] : getLevelWindows(highlightLevel);
-  const beamOn = highlight.length > 0 && !reducedMotion;
+  const beamOn = highlight.length > 0 && decorate;
   // Centre of the level's window cluster; the beam lands on the window nearest to it.
   const centreX = highlight.reduce((sum, item) => sum + item.x, 0) / (highlight.length || 1);
   const centreY = highlight.reduce((sum, item) => sum + item.y, 0) / (highlight.length || 1);
@@ -305,7 +311,7 @@ function CitySkylineImpl({ completedLevels, className = "", focusChapterId, high
                       fill="freeze"
                     />
                   )}
-                  {!landing && !reducedMotion && index % 11 === 0 && (
+                  {!landing && decorate && index % 11 === 0 && (
                     <animate
                       attributeName="opacity"
                       values="0.35;1;0.75;1"
@@ -320,7 +326,7 @@ function CitySkylineImpl({ completedLevels, className = "", focusChapterId, high
 
             {complete && district.signs.map(sign => (
               <rect key={sign.x} x={sign.x} y={sign.y} width={sign.w} height={sign.h} rx={0.6} fill={district.chapter.accent}>
-                {!reducedMotion && (
+                {decorate && (
                   <animate attributeName="opacity" values="0.55;1;0.85;1;0.4;1" dur="5s" begin={`-${sign.x % 5}s`} repeatCount="indefinite" />
                 )}
               </rect>
@@ -333,7 +339,7 @@ function CitySkylineImpl({ completedLevels, className = "", focusChapterId, high
                 r={1.1}
                 fill={BEACON}
               >
-                {!reducedMotion && (
+                {decorate && (
                   <animate attributeName="opacity" values="1;0.1;1" dur="1.6s" begin={`-${building.x % 3}s`} repeatCount="indefinite" />
                 )}
               </circle>
@@ -346,7 +352,7 @@ function CitySkylineImpl({ completedLevels, className = "", focusChapterId, high
       <rect x={0} y={GROUND} width={VIEW_W} height={VIEW_H - GROUND} fill="#050814" />
       <line x1={0} y1={GROUND} x2={VIEW_W} y2={GROUND} stroke="hsl(var(--primary) / 0.35)" strokeWidth={0.6} />
       <line x1={0} y1={GROUND + 8} x2={VIEW_W} y2={GROUND + 8} stroke="hsl(var(--primary) / 0.2)" strokeWidth={0.8} strokeDasharray="4 8" />
-      {!reducedMotion && CITY.map(district => isComplete(district.chapter) && (
+      {decorate && CITY.map(district => isComplete(district.chapter) && (
         <g key={`traffic-${district.chapter.id}`} filter={`url(#${glowId})`}>
           <line x1={district.x0} y1={GROUND + 5} x2={district.x0 + DISTRICT_W} y2={GROUND + 5} stroke={WARM} strokeWidth={1.2} strokeDasharray="3 47">
             <animate attributeName="stroke-dashoffset" from="0" to="-50" dur={`${3 + district.chapter.id % 3}s`} repeatCount="indefinite" />

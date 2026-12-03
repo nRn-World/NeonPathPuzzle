@@ -36,7 +36,7 @@ export function ThemeSelector() {
       <PopoverContent
         align="start"
         collisionPadding={12}
-        className="max-h-[var(--radix-popover-content-available-height)] w-[22rem] max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-none border-white/15 bg-background/95 p-4 backdrop-blur-md"
+        className="max-h-[min(70vh,var(--radix-popover-content-available-height))] w-[22rem] max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-none border-white/15 bg-background/95 p-4 backdrop-blur-md"
       >
         <h3 className="mb-3 font-orbitron text-sm font-bold uppercase tracking-wider">{t("chooseTheme")}</h3>
         <div className="space-y-2">

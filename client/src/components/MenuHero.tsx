@@ -5,10 +5,13 @@ import { getBrainRank } from "@/lib/rank";
 import type { Point } from "@shared/schema";
 import { HERO_BOARD } from "@/lib/heroBoard";
 import { useTheme } from "@/hooks/use-theme";
+import { usePageVisibility } from "@/hooks/use-page-visibility";
+import { useBatterySaver } from "@/hooks/use-battery-saver";
 import { useSettingsStore } from "@/lib/settings";
 import { useI18n, upper } from "@/lib/i18n";
 import { CitySkyline } from "@/components/CitySkyline";
 import { drawNodeModel } from "@/lib/nodeModel";
+import { leaderboardEnabled } from "@/lib/leaderboard";
 
 /** Nodes drawn per second while the line traces itself. */
 const DRAW_SPEED = 13;
@@ -32,6 +35,10 @@ export function AnimatedBoard({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const { getThemeColors } = useTheme();
   const reducedMotion = useSettingsStore(state => state.reducedMotion);
+  const visible = usePageVisibility();
+  const batterySaver = useBatterySaver();
+  // One finished frame instead of a loop: reduced motion, a hidden tab, or low power.
+  const still = reducedMotion || batterySaver || !visible;
   const level = board;
 
   useEffect(() => {
@@ -52,17 +59,16 @@ export function AnimatedBoard({
       canvas.height = Math.round(size * dpr);
       context.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
-    resize();
     const observer = new ResizeObserver(() => {
       resize();
-      if (reducedMotion) draw(drawMs + 1);
+      if (still) draw(drawMs + 1);
     });
     observer.observe(canvas);
 
     const draw = (elapsed: number) => {
       const colors = getThemeColors();
       // rAF can hand over a timestamp slightly before `start`, so never go negative.
-      const t = reducedMotion ? drawMs + 1 : Math.max(0, elapsed) % cycle;
+      const t = still ? drawMs + 1 : Math.max(0, elapsed) % cycle;
       const progress = Math.min(1, t / drawMs) * (nodeCount - 1);
       const fade = t > drawMs + HOLD_MS ? 1 - (t - drawMs - HOLD_MS) / FADE_MS : 1;
       const cell = size / level.gridSize;
@@ -128,7 +134,8 @@ export function AnimatedBoard({
       }
     };
 
-    if (reducedMotion) {
+    resize();
+    if (still) {
       draw(drawMs + 1);
     } else {
       const start = performance.now();
@@ -143,7 +150,7 @@ export function AnimatedBoard({
       cancelAnimationFrame(frame);
       observer.disconnect();
     };
-  }, [getThemeColors, level, reducedMotion, speed]);
+  }, [getThemeColors, level, still, speed]);
 
   return <canvas ref={canvasRef} aria-hidden className={className} />;
 }
@@ -324,17 +331,19 @@ export function MenuHero({
             </span>
           </div>
 
-          <button
-            type="button"
-            onClick={onDuel}
-            className="mt-4 flex w-full items-center justify-between border border-secondary/60 bg-secondary/10 px-5 py-4 text-left transition-colors hover:bg-secondary/20"
-          >
-            <span>
-              <span className="block font-orbitron text-lg font-black tracking-wide text-secondary">{upper(t("duelPlayOnline"))}</span>
-              <span className="block font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground">{t("duelPlayOnlineSub")}</span>
-            </span>
-            <Swords className="h-7 w-7 text-secondary" />
-          </button>
+          {leaderboardEnabled() && (
+            <button
+              type="button"
+              onClick={onDuel}
+              className="mt-4 flex w-full items-center justify-between border border-secondary/60 bg-secondary/10 px-5 py-4 text-left transition-colors hover:bg-secondary/20"
+            >
+              <span>
+                <span className="block font-orbitron text-lg font-black tracking-wide text-secondary">{upper(t("duelPlayOnline"))}</span>
+                <span className="block font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground">{t("duelPlayOnlineSub")}</span>
+              </span>
+              <Swords className="h-7 w-7 text-secondary" />
+            </button>
+          )}
         </motion.div>
 
         <motion.div

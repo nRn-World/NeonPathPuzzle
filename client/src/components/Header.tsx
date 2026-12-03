@@ -176,7 +176,7 @@ export function Header({
             : undoRemaining <= 0
               ? t("undoLimitReached")
               : `${t("undoHint")} · ${t("undoRemaining", { count: undoRemaining })}`}
-          className={`${countButton} border-white/15 text-foreground/80 hover:border-primary hover:bg-primary/10 hover:text-primary disabled:opacity-40`}
+          className={`hidden sm:inline-flex ${countButton} border-white/15 text-foreground/80 hover:border-primary hover:bg-primary/10 hover:text-primary disabled:opacity-40`}
         >
           <UndoIcon />
           {!undoDisabled && (
@@ -194,7 +194,7 @@ export function Header({
           title={restartsLeft === undefined
             ? t("restartLevel")
             : restartsLeft > 0 ? t("restartsLeft", { count: restartsLeft }) : t("restartFinal")}
-          className={`${countButton} ${restartsLeft === 0
+          className={`hidden sm:inline-flex ${countButton} ${restartsLeft === 0
             ? "border-red-500/60 text-red-300 hover:bg-red-500/10"
             : "border-white/15 text-foreground/80 hover:border-primary hover:bg-primary/10 hover:text-primary"}`}
         >
@@ -215,7 +215,7 @@ export function Header({
               : usesTokens
                 ? t("hintCost", { label: t("hintReveal") })
                 : t("hintReveal")}
-          className={`${countButton} border-white/15 transition-colors ${
+          className={`hidden sm:inline-flex ${countButton} border-white/15 transition-colors ${
             hintLocked
               ? "cursor-not-allowed text-muted-foreground opacity-40"
               : "text-amber-300 hover:border-amber-300 hover:bg-amber-300/10"

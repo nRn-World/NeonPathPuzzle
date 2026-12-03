@@ -1,6 +1,8 @@
 import { useEffect, useRef } from "react";
 import { getChapterForLevel } from "@/lib/chapters";
 import { useSettingsStore } from "@/lib/settings";
+import { usePageVisibility } from "@/hooks/use-page-visibility";
+import { useBatterySaver } from "@/hooks/use-battery-saver";
 
 /**
  * Background mood per campaign chapter. Lives on its own canvas behind the board;
@@ -582,6 +584,8 @@ const SCENES: Record<Variant, SceneFactory> = {
 
 export function ChapterAtmosphere({ levelId }: { levelId: number }) {
   const reducedMotion = useSettingsStore(state => state.reducedMotion);
+  const visible = usePageVisibility();
+  const batterySaver = useBatterySaver();
   const chapter = getChapterForLevel(levelId);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -597,6 +601,8 @@ export function ChapterAtmosphere({ levelId }: { levelId: number }) {
     let raf = 0;
     let last = 0;
     let time = 0;
+    // Reduced motion, a hidden tab or a low battery all use one still frame.
+    const still = reducedMotion || batterySaver || !visible;
 
     const render = (t: number) => {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -612,7 +618,7 @@ export function ChapterAtmosphere({ levelId }: { levelId: number }) {
       raf = requestAnimationFrame(frame);
     };
     const start = () => {
-      if (reducedMotion || raf || document.hidden) return;
+      if (still || raf) return;
       last = performance.now();
       raf = requestAnimationFrame(frame);
     };
@@ -627,21 +633,18 @@ export function ChapterAtmosphere({ levelId }: { levelId: number }) {
       h = rect.height;
       canvas.width = Math.max(1, Math.round(w * dpr));
       canvas.height = Math.max(1, Math.round(h * dpr));
-      if (reducedMotion) render(STATIC_TIME);
+      if (still) render(STATIC_TIME);
     };
-    const onVisibility = () => (document.hidden ? stop() : start());
 
     resize();
     start();
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(resize);
     observer?.observe(canvas);
-    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       stop();
       observer?.disconnect();
-      document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [chapter.id, chapter.accent, reducedMotion]);
+  }, [chapter.id, chapter.accent, reducedMotion, batterySaver, visible]);
 
   return (
     <canvas
